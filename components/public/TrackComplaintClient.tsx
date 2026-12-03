@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import toast from "react-hot-toast";
 import {
   ArrowUpRight,
   Building2,
@@ -11,9 +12,11 @@ import {
   CheckCircle2,
   Clock,
   FileSearch,
+  History,
   MapPin,
   Search,
   ShieldCheck,
+  Trash2,
 } from "lucide-react";
 import type { ComplaintRecord } from "@/types";
 import { SOLAPUR_MAP_CENTER } from "@/lib/constants";
@@ -40,6 +43,8 @@ const QUICK_SAMPLE_REFS = [
   "CC-SOL-2026-0148",
   "CC-SOL-2026-0151",
 ];
+const RECENT_TRACKED_KEY = "civiccare-recently-tracked";
+const MAX_RECENT_TRACKED = 5;
 
 export function TrackComplaintClient() {
   const searchParams = useSearchParams();
@@ -52,6 +57,60 @@ export function TrackComplaintClient() {
 function TrackComplaintInner({ initialRef }: { initialRef: string }) {
   const [query, setQuery] = useState<string>(initialRef);
   const [activeRef, setActiveRef] = useState<string>(initialRef);
+  const [recentReferences, setRecentReferences] = useState<string[]>([]);
+
+  useEffect(() => {
+    const restoreTimeoutId = window.setTimeout(() => {
+      let storedReferences: string[] = [];
+
+      try {
+        const stored = window.localStorage.getItem(RECENT_TRACKED_KEY);
+        if (stored) {
+          const parsed: unknown = JSON.parse(stored);
+          if (!Array.isArray(parsed)) {
+            throw new Error("Stored recent complaint references are invalid.");
+          }
+          storedReferences = parsed.filter(
+            (reference): reference is string =>
+              typeof reference === "string" &&
+              DEMO_COMPLAINTS.some(
+                (complaint) =>
+                  complaint.referenceId.toLowerCase() === reference.toLowerCase()
+              )
+          );
+        }
+      } catch {
+        window.localStorage.removeItem(RECENT_TRACKED_KEY);
+        toast.error("Could not restore recently tracked complaints");
+      }
+
+      const initialComplaint = DEMO_COMPLAINTS.find(
+        (complaint) =>
+          complaint.referenceId.toLowerCase() === initialRef.trim().toLowerCase()
+      );
+      const nextReferences = [
+        ...(initialComplaint ? [initialComplaint.referenceId] : []),
+        ...storedReferences.filter(
+          (reference) =>
+            reference.toLowerCase() !== initialComplaint?.referenceId.toLowerCase()
+        ),
+      ].slice(0, MAX_RECENT_TRACKED);
+
+      setRecentReferences(nextReferences);
+      if (initialComplaint) {
+        try {
+          window.localStorage.setItem(
+            RECENT_TRACKED_KEY,
+            JSON.stringify(nextReferences)
+          );
+        } catch {
+          toast.error("Could not save recently tracked complaints");
+        }
+      }
+    }, 0);
+
+    return () => window.clearTimeout(restoreTimeoutId);
+  }, [initialRef]);
 
   const matchedComplaint: ComplaintRecord | undefined = DEMO_COMPLAINTS.find(
     (c) => c.referenceId.toLowerCase() === activeRef.trim().toLowerCase()
@@ -67,12 +126,48 @@ function TrackComplaintInner({ initialRef }: { initialRef: string }) {
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setActiveRef(query.trim());
+    const reference = query.trim();
+    setActiveRef(reference);
+    rememberReference(reference);
   };
 
   const handleQuickSelect = (refId: string) => {
     setQuery(refId);
     setActiveRef(refId);
+    rememberReference(refId);
+  };
+
+  const rememberReference = (reference: string) => {
+    const complaint = DEMO_COMPLAINTS.find(
+      (item) => item.referenceId.toLowerCase() === reference.trim().toLowerCase()
+    );
+    if (!complaint) return;
+
+    const nextReferences = [
+      complaint.referenceId,
+      ...recentReferences.filter(
+        (item) => item.toLowerCase() !== complaint.referenceId.toLowerCase()
+      ),
+    ].slice(0, MAX_RECENT_TRACKED);
+    setRecentReferences(nextReferences);
+    try {
+      window.localStorage.setItem(
+        RECENT_TRACKED_KEY,
+        JSON.stringify(nextReferences)
+      );
+    } catch {
+      toast.error("Could not save recently tracked complaints");
+    }
+  };
+
+  const clearRecentReferences = () => {
+    setRecentReferences([]);
+    try {
+      window.localStorage.removeItem(RECENT_TRACKED_KEY);
+      toast.success("Recently tracked complaints cleared");
+    } catch {
+      toast.error("Could not clear recently tracked complaints");
+    }
   };
 
   return (
@@ -131,6 +226,59 @@ function TrackComplaintInner({ initialRef }: { initialRef: string }) {
                 );
               })}
             </div>
+
+            {recentReferences.length > 0 ? (
+              <div className="space-y-2 border-t border-[var(--color-border)] pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-text-secondary)]">
+                    <History className="h-3.5 w-3.5" aria-hidden="true" />
+                    Recently tracked
+                  </p>
+                  <button
+                    type="button"
+                    onClick={clearRecentReferences}
+                    className="inline-flex items-center gap-1 text-xs text-[var(--color-text-secondary)] hover:text-[var(--color-danger)]"
+                  >
+                    <Trash2 className="h-3 w-3" aria-hidden="true" />
+                    Clear history
+                  </button>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {recentReferences.map((reference) => {
+                    const complaint = DEMO_COMPLAINTS.find(
+                      (item) => item.referenceId === reference
+                    );
+                    if (!complaint) return null;
+
+                    return (
+                      <button
+                        key={reference}
+                        type="button"
+                        onClick={() => handleQuickSelect(reference)}
+                        aria-current={
+                          activeRef.toLowerCase() === reference.toLowerCase()
+                            ? "true"
+                            : undefined
+                        }
+                        className={cn(
+                          "rounded-[var(--radius-md)] border px-3 py-2 text-left transition-colors",
+                          activeRef.toLowerCase() === reference.toLowerCase()
+                            ? "border-[var(--color-primary)] bg-[var(--color-primary-soft)]"
+                            : "border-[var(--color-border)] bg-[var(--color-bg-main)] hover:border-[var(--color-border-strong)]"
+                        )}
+                      >
+                        <span className="block font-mono text-[11px] font-semibold text-[var(--color-primary)]">
+                          {complaint.referenceId}
+                        </span>
+                        <span className="mt-0.5 block truncate text-xs text-[var(--color-text-secondary)]">
+                          {complaint.title}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
           </form>
         </search>
       </Card>
