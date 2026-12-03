@@ -46,6 +46,17 @@ const QUICK_SAMPLE_REFS = [
 const RECENT_TRACKED_KEY = "civiccare-recently-tracked";
 const MAX_RECENT_TRACKED = 5;
 
+function formatSlaDuration(milliseconds: number) {
+  const totalMinutes = Math.floor(Math.abs(milliseconds) / 60_000);
+  const days = Math.floor(totalMinutes / 1_440);
+  const hours = Math.floor((totalMinutes % 1_440) / 60);
+  const minutes = totalMinutes % 60;
+
+  if (days > 0) return `${days}d ${hours}h`;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return `${minutes}m`;
+}
+
 export function TrackComplaintClient() {
   const searchParams = useSearchParams();
   const refFromUrl = searchParams.get("ref") ?? "";
@@ -58,6 +69,21 @@ function TrackComplaintInner({ initialRef }: { initialRef: string }) {
   const [query, setQuery] = useState<string>(initialRef);
   const [activeRef, setActiveRef] = useState<string>(initialRef);
   const [recentReferences, setRecentReferences] = useState<string[]>([]);
+  const [currentTime, setCurrentTime] = useState<number | null>(null);
+
+  useEffect(() => {
+    const initialTimeTimeout = window.setTimeout(() => {
+      setCurrentTime(Date.now());
+    }, 0);
+    const clockInterval = window.setInterval(() => {
+      setCurrentTime(Date.now());
+    }, 60_000);
+
+    return () => {
+      window.clearTimeout(initialTimeTimeout);
+      window.clearInterval(clockInterval);
+    };
+  }, []);
 
   useEffect(() => {
     const restoreTimeoutId = window.setTimeout(() => {
@@ -123,6 +149,34 @@ function TrackComplaintInner({ initialRef }: { initialRef: string }) {
   const resolutionProgress = matchedComplaint
     ? Math.round((resolutionStage / matchedComplaint.timeline.length) * 100)
     : 0;
+  const slaTargetTimestamp = matchedComplaint
+    ? Date.parse(matchedComplaint.slaTargetDate)
+    : 0;
+  const slaRemaining = currentTime === null ? null : slaTargetTimestamp - currentTime;
+  const slaOverdue =
+    matchedComplaint?.status !== "resolved" &&
+    slaRemaining !== null &&
+    slaRemaining <= 0;
+  const slaResolvedOnTime =
+    matchedComplaint?.status === "resolved" &&
+    Date.parse(matchedComplaint.updatedAt) <= slaTargetTimestamp;
+  const slaWindowDuration = matchedComplaint
+    ? slaTargetTimestamp - Date.parse(matchedComplaint.submittedAt)
+    : 0;
+  const slaElapsedPercent =
+    matchedComplaint && currentTime !== null && slaWindowDuration > 0
+      ? Math.min(
+          100,
+          Math.max(
+            0,
+            Math.round(
+              ((currentTime - Date.parse(matchedComplaint.submittedAt)) /
+                slaWindowDuration) *
+                100
+            )
+          )
+        )
+      : 0;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -553,10 +607,59 @@ function TrackComplaintInner({ initialRef }: { initialRef: string }) {
                 <div className="flex items-center justify-between gap-3">
                   <dt className="text-[var(--color-text-secondary)]">SLA Target Date</dt>
                   <dd className="font-medium text-[var(--color-navy)] tabular-nums">
-                    {formatCivicDate(matchedComplaint.slaTargetDate)}
+                    {formatCivicDateTime(matchedComplaint.slaTargetDate)}
                   </dd>
                 </div>
               </dl>
+              <div
+                className={cn(
+                  "rounded-[var(--radius-md)] border p-3",
+                  matchedComplaint.status === "resolved"
+                    ? "border-[var(--color-success-border)] bg-[var(--color-success-bg)]"
+                    : slaOverdue
+                      ? "border-[var(--color-danger-border)] bg-[var(--color-danger-bg)]"
+                      : "border-[var(--color-primary-border)] bg-[var(--color-primary-soft)]"
+                )}
+              >
+                <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--color-text-secondary)]">
+                  SLA status
+                </p>
+                <p
+                  className={cn(
+                    "mt-1 text-base font-semibold tabular-nums",
+                    matchedComplaint.status === "resolved"
+                      ? "text-[var(--color-success)]"
+                      : slaOverdue
+                        ? "text-[var(--color-danger)]"
+                        : "text-[var(--color-primary)]"
+                  )}
+                >
+                  {currentTime === null
+                    ? "Calculating remaining time..."
+                    : matchedComplaint.status === "resolved"
+                      ? slaResolvedOnTime
+                        ? "Resolved within SLA"
+                        : `Resolved ${formatSlaDuration(
+                            Date.parse(matchedComplaint.updatedAt) -
+                              slaTargetTimestamp
+                          )} after target`
+                      : slaOverdue
+                        ? `Overdue by ${formatSlaDuration(slaRemaining ?? 0)}`
+                        : `${formatSlaDuration(slaRemaining ?? 0)} remaining`}
+                </p>
+                {matchedComplaint.status !== "resolved" ? (
+                  <div className="mt-3 space-y-1.5">
+                    <div className="flex justify-between gap-2 text-[11px] text-[var(--color-text-secondary)]">
+                      <span>SLA window elapsed</span>
+                      <span className="tabular-nums">{slaElapsedPercent}%</span>
+                    </div>
+                    <Progress
+                      value={slaElapsedPercent}
+                      aria-label={`SLA time elapsed: ${slaElapsedPercent}%`}
+                    />
+                  </div>
+                ) : null}
+              </div>
             </Card>
 
             {/* Evidence Preview */}
